@@ -1,5 +1,6 @@
 import express from 'express';
 import compression from 'compression';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   SESSION_DAYS, checkPassword, createLimiter, hashPassword, hashToken, nameKey, newGroupCode, newToken,
@@ -8,6 +9,8 @@ import { assignAdmins } from './db.js';
 import { isValidSubscription, loadEntries } from './notify.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
+const VERSION_FILE = new URL('../VERSION', import.meta.url);
+const VERSION = existsSync(VERSION_FILE) ? readFileSync(VERSION_FILE, 'utf8').trim() : 'dev';
 const MAX_MEMBERS = 50;
 const RESET_HOURS = 24;
 
@@ -297,7 +300,7 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
   api.use(() => fail(404, 'Nicht gefunden.'));
   app.use('/api', api);
 
-  app.get('/healthz', (req, res) => res.set('Cache-Control', 'no-store').send(process.env.VERSION || 'dev'));
+  app.get('/healthz', (req, res) => res.set('Cache-Control', 'no-store').send(VERSION));
   app.use(express.static(PUBLIC, { setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
   app.get(['/join/:code', '/reset'], (req, res) => res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: PUBLIC }));
 
