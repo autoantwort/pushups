@@ -28,8 +28,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    outputs:
-      image: ${{ steps.name.outputs.image }}
     steps:
       - uses: actions/checkout@v7
       - id: name
@@ -44,6 +42,7 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           push: true
+          build-args: VERSION=${{ github.sha }}
           platforms: linux/amd64,linux/arm64
           tags: |
             ${{ steps.name.outputs.image }}:latest
@@ -52,21 +51,22 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    if: vars.PORTAINER_URL != ''
     needs: build
     runs-on: ubuntu-latest
     concurrency: deploy
     steps:
-      - uses: actions/checkout@v7
-      - run: node deploy/portainer.js
+      - name: Portainer-Webhook auslösen
         env:
-          PORTAINER_URL: ${{ vars.PORTAINER_URL }}
-          PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
-          PORTAINER_ENDPOINT_ID: ${{ vars.PORTAINER_ENDPOINT_ID }}
-          STACK_FILE: ${{ vars.STACK_FILE }}
-          STACK_NAME: ${{ vars.STACK_NAME }}
+          WEBHOOK: ${{ secrets.PORTAINER_WEBHOOK }}
+        run: curl -fsS --max-time 180 -X POST "$WEBHOOK"
+      - name: Warten, bis die neue Version online ist
+        env:
           PUBLIC_URL: ${{ vars.PUBLIC_URL }}
-          PORT: ${{ vars.PORT }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          IMAGE: ${{ needs.build.outputs.image }}
-          TAG: ${{ github.sha }}
+        run: |
+          for i in $(seq 36); do
+            live=$(curl -fsS --max-time 5 "$PUBLIC_URL/healthz" || true)
+            if [ "$live" = "$GITHUB_SHA" ]; then echo "Online: $live"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::Nach 3 Minuten läuft noch nicht die neue Version, sondern: ${live:-keine Antwort}"
+          exit 1

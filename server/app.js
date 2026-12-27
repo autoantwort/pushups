@@ -249,7 +249,7 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
   api.use(() => fail(404, 'Nicht gefunden.'));
   app.use('/api', api);
 
-  app.get('/healthz', (req, res) => res.send('ok'));
+  app.get('/healthz', (req, res) => res.set('Cache-Control', 'no-store').send(process.env.VERSION || 'dev'));
   app.use(express.static(PUBLIC, { setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
   app.get('/join/:code', (req, res) => res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: PUBLIC }));
 

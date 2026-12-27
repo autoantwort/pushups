@@ -13,6 +13,9 @@ COPY scripts ./scripts
 COPY public ./public
 RUN mkdir /data && chown node:node /data
 USER node
+# Commit, aus dem das Image stammt. /healthz gibt ihn aus, daran erkennt die CI die neue Version.
+ARG VERSION=dev
+ENV VERSION=$VERSION
 VOLUME /data
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

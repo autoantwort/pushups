@@ -12,34 +12,21 @@ npm test
 
 Vor dem 1. Januar 2027 zeigt die App einen Countdown. Zum Ausprobieren: `CHALLENGE_START=2026-12-01 npm start`
 
-## Automatisches Deployment einrichten
+## Deployment
 
-Jeder Push auf `main` testet, baut das Image (`ghcr.io/<owner>/<repo>`) und aktualisiert den Stack `pushups` in Portainer. Beim ersten Mal wird der Stack angelegt.
+Jeder Push auf `main` testet, baut das Image (`ghcr.io/autoantwort/pushups`), löst den Container-Webhook in Portainer aus und prüft, ob die neue Version online ist.
 
-**1. Domain:** Den DNS-Eintrag auf den Docker-Server zeigen lassen. HTTPS ist Pflicht, ohne gibt es auf dem iPhone keine Mitteilungen.
+Einmalig eingerichtet wird:
 
-- Läuft dort schon ein Reverse-Proxy, leitet er die Domain auf Port 3000 weiter (`deploy/stack.yml`, Standard).
-- Sind Port 80 und 443 frei, `STACK_FILE` auf `stack-https.yml` setzen. Dann holt Caddy das Zertifikat selbst.
+1. **Portainer:** Stack mit dem Inhalt von `deploy/stack.yml` anlegen, dann beim Container den Webhook einschalten.
+2. **Reverse-Proxy:** Die Domain per HTTPS auf Port 3000 leiten. Ohne HTTPS gibt es auf dem iPhone keine Mitteilungen. Sind Port 80 und 443 frei, übernimmt das `deploy/stack-https.yml` mit einem eigenen Caddy.
+3. **GitHub:** Secret `PORTAINER_WEBHOOK` (Webhook-URL) und Variable `PUBLIC_URL` (Adresse der App).
 
-**2. Portainer:** Unter *My account → Access tokens* einen Token erstellen.
-
-**3. GitHub:** Im Repository unter *Settings → Secrets and variables → Actions* eintragen:
-
-| Art | Name | Wert |
-|---|---|---|
-| Secret | `PORTAINER_TOKEN` | Token aus Schritt 2 |
-| Variable | `PORTAINER_URL` | z. B. `https://portainer.example.com` |
-| Variable | `PUBLIC_URL` | z. B. `https://pushups.example.com` |
-| Variable | `PORTAINER_ENDPOINT_ID` | nur bei mehreren Umgebungen in Portainer |
-| Variable | `STACK_FILE` | nur für die Caddy-Variante: `stack-https.yml` |
-| Variable | `PORT` | nur, wenn 3000 belegt ist |
-| Secret | `TELEGRAM_BOT_TOKEN` | nur für Telegram, siehe unten |
-
-**4. Zugriff auf das Image:** Images aus privaten Repositories sind privat. Entweder das Paket auf GitHub öffentlich machen oder in Portainer unter *Registries* `ghcr.io` mit einem GitHub-Token (`read:packages`) hinterlegen. Bis dahin schlägt der erste Deploy-Lauf fehl, danach einfach neu starten.
+Der Webhook tauscht nur das Image. Änderungen an der Compose-Datei müssen in Portainer von Hand übernommen werden.
 
 ## Telegram (optional)
 
-Bei [@BotFather](https://t.me/BotFather) mit `/newbot` einen Bot anlegen und den Token als `TELEGRAM_BOT_TOKEN` eintragen. Danach erscheint in den Einstellungen der App „Mit Telegram verbinden“.
+Bei [@BotFather](https://t.me/BotFather) mit `/newbot` einen Bot anlegen und den Token in Portainer beim Stack als Variable `TELEGRAM_BOT_TOKEN` eintragen. Danach erscheint in den Einstellungen der App „Mit Telegram verbinden“.
 
 ## Betrieb
 
