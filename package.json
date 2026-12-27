@@ -1,0 +1,21 @@
+{
+  "name": "pushups-2027",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test test/*.test.js",
+    "reset-password": "node scripts/reset-password.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "compression": "^1.8.2",
+    "express": "^5.3.0",
+    "web-push": "^4.0.0"
+  }
+}

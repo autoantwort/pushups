@@ -1,0 +1,117 @@
+/* Variante „Flow“: fließende, gedämpfte Pastelltöne. Liegt über style.css.
+   Zum Abschalten die Zeile mit flow.css in index.html entfernen. */
+:root {
+  --floor: #efedf3; --card: rgb(255 255 255 / .66); --ink: #2f2e45; --muted: #4e4d66;
+  --line: rgb(47 46 69 / .11); --soft: rgb(47 46 69 / .07); --field: rgb(255 255 255 / .7); --bar: rgb(250 249 252 / .95);
+  --lilac: #cdc4e2; --powder: #bccfe0; --rose: #e8c8c6; --sand: #eedfc8; --sage: #c9d8b8;
+  --blue: #c3c8e4; --green: #b0d294; --coral: #edc3bc; --yellow: #ecd596; --on: #2f2e45; --on-green: #315a1c;
+  --done: #8cbb69; --cell: rgb(47 46 69 / .075); --red: #9c392e; --link: #4c4a86;
+  --cond: Sofia, system-ui, sans-serif; --radius: 28px;
+  --strong: #2f2e45; --on-strong: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --floor: #1a1925; --card: rgb(255 255 255 / .075); --ink: #f0eef6; --muted: #b9b6cb;
+    --line: rgb(255 255 255 / .12); --soft: rgb(255 255 255 / .1); --field: rgb(255 255 255 / .08); --bar: rgb(42 41 57 / .95);
+    --lilac: #453d62; --powder: #2f465b; --rose: #57383f; --sand: #453b30; --sage: #36462f;
+    --done: #a5cd86; --cell: rgb(255 255 255 / .1); --red: #f2b3a9; --link: #cbc5ee;
+    --strong: #f0eef6; --on-strong: #2f2e45;
+  }
+}
+
+/* Farbfelder hinter der ganzen App. Nur transform wird animiert, das schont den Akku. */
+html { background: var(--floor); }
+body { background: none; }
+body::before {
+  content: ''; position: fixed; z-index: -1; inset: -35%; pointer-events: none;
+  background:
+    radial-gradient(closest-side, var(--lilac), transparent) 12% 18% / 62% 52% no-repeat,
+    radial-gradient(closest-side, var(--rose), transparent) 88% 30% / 58% 46% no-repeat,
+    radial-gradient(closest-side, var(--powder), transparent) 20% 82% / 66% 52% no-repeat,
+    radial-gradient(closest-side, var(--sand), transparent) 82% 78% / 60% 48% no-repeat,
+    radial-gradient(closest-side, var(--sage), transparent) 50% 54% / 50% 38% no-repeat;
+  animation: drift 36s ease-in-out infinite alternate;
+}
+@keyframes drift {
+  from { transform: translate3d(-5%, -4%, 0) rotate(-7deg) scale(1); }
+  to { transform: translate3d(6%, 5%, 0) rotate(11deg) scale(1.14); }
+}
+
+h1 { font-weight: 600; font-size: clamp(27px, 7.4vw, 38px); letter-spacing: -.035em; }
+h2 { font-weight: 600; font-size: 20px; letter-spacing: -.02em; }
+.brand { font-size: 17px; letter-spacing: -.02em; }
+.brand b { font-weight: 600; }
+.card { border: 1px solid rgb(255 255 255 / .55); padding: 20px; }
+@media (prefers-color-scheme: dark) { .card { border-color: rgb(255 255 255 / .07); } }
+
+.primary, .secondary, .danger { border-radius: 23px; font-weight: 600; }
+.primary { background: var(--strong); color: var(--on-strong); }
+input:not([type=checkbox]) { background: var(--field); border-color: var(--line); border-radius: 18px; }
+.segmented { border-radius: 24px; }
+.segmented button { border-radius: 20px; }
+.segmented [aria-pressed=true] { background: var(--strong); color: var(--on-strong); box-shadow: none; }
+
+/* Tage */
+.week button { border-radius: 20px; }
+.week strong { font-size: 18px; font-weight: 600; }
+.week [aria-current] { background: var(--strong); color: var(--on-strong); box-shadow: none; }
+.week [aria-current] span { color: inherit; }
+.week [aria-current] .dot:not(.on) { border-color: currentColor; }
+
+/* Fließendes Feld */
+.court, .hero { background: linear-gradient(150deg, #c9c1e2, #bccbe2 48%, #e6c9cd); }
+.court { padding-top: 26px; border-radius: 36px; }
+.court::before { background: conic-gradient(from 40deg, #a9d08b, #cbdca4, #9fcaa0, #bfd98e, #a9d08b); }
+.court::after, .hero::after {
+  inset: -45%; border: 0; border-radius: 0;
+  background:
+    radial-gradient(closest-side, rgb(255 255 255 / .62), transparent) 22% 26% / 48% 42% no-repeat,
+    radial-gradient(closest-side, rgb(243 217 190 / .75), transparent) 80% 36% / 50% 44% no-repeat,
+    radial-gradient(closest-side, rgb(186 208 226 / .7), transparent) 28% 80% / 56% 44% no-repeat,
+    radial-gradient(closest-side, rgb(255 255 255 / .42), transparent) 78% 82% / 46% 40% no-repeat;
+  animation: swirl 18s ease-in-out infinite alternate;
+}
+.hero { overflow: hidden; border-radius: 36px; }
+@keyframes swirl {
+  from { transform: rotate(-16deg) scale(1); }
+  to { transform: rotate(26deg) scale(1.2) translate3d(4%, -3%, 0); }
+}
+.court-status { font-weight: 600; font-size: 19px; letter-spacing: -.02em; }
+.circle, .hero-circle { border: 0; background: rgb(255 255 255 / .42); box-shadow: 0 0 0 10px rgb(255 255 255 / .2); }
+.is-done .circle { background: rgb(255 255 255 / .92); }
+.circle svg { stroke-width: 1.9; }
+.circle strong { font-weight: 300; font-size: 80px; letter-spacing: -.05em; }
+.hero-circle strong { font-weight: 400; font-size: 42px; letter-spacing: -.05em; line-height: 1; }
+.court .count { margin-top: 18px; }
+.court .count input { background: none; font-weight: 300; font-size: 66px; letter-spacing: -.05em; }
+.round { background: rgb(255 255 255 / .55); font-weight: 400; }
+.quick button { border-radius: 23px; background: rgb(255 255 255 / .72); font-size: 17px; font-weight: 600; }
+
+/* Personen und Zahlen */
+.avatar { font-size: 16px; font-weight: 600; }
+.c0 { background: linear-gradient(140deg, #cfc6e8, #b5c3e0); } .c1 { background: linear-gradient(140deg, #f0d3c4, #e2b4b7); }
+.c2 { background: linear-gradient(140deg, #cfe0ae, #a5cc92); } .c3 { background: linear-gradient(140deg, #f1e2b6, #e5c494); }
+.c4 { background: linear-gradient(140deg, #e3cbe4, #c6b1dc); } .c5 { background: linear-gradient(140deg, #c4e0e2, #a4c6d6); }
+.c6 { background: linear-gradient(140deg, #f0cbd9, #d9aec6); } .c7 { background: linear-gradient(140deg, #dcdbe4, #bfc2d2); }
+.result strong { font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.streak strong, .figures dd { font-weight: 300; letter-spacing: -.05em; }
+.streak strong { font-size: 36px; }
+.code { font-size: 29px; font-weight: 500; }
+.planner b, .planner u { font-family: SofiaC, sans-serif; }
+.cell { border-radius: 4px; }
+.chips [aria-pressed=true] { background: var(--strong); color: var(--on-strong); box-shadow: none; }
+
+/* Schwebende Leiste */
+@media (max-width: 859.9px) {
+  .tabs {
+    inset: auto 16px calc(max(env(safe-area-inset-bottom) - 8px, 12px)); max-width: 420px; margin: auto; padding: 5px;
+    border: 1px solid rgb(255 255 255 / .35); border-radius: 32px; background: var(--bar);
+    -webkit-backdrop-filter: blur(20px) saturate(1.3); backdrop-filter: blur(20px) saturate(1.3);
+    box-shadow: 0 8px 28px rgb(47 46 69 / .16);
+  }
+  .tabs button { border-radius: 27px; }
+  .tabs [aria-current] { background: var(--soft); color: var(--ink); }
+  .view { padding-bottom: calc(env(safe-area-inset-bottom) + 108px); }
+}
+@media (min-width: 860px) { .tabs button { border-radius: 23px; } }
+@media (max-width: 350px) { .week span { font-size: 12px; } }

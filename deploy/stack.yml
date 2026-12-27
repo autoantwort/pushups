@@ -1,0 +1,16 @@
+# Für Server, auf denen schon ein Reverse-Proxy läuft (Traefik, Nginx Proxy Manager, Caddy ...).
+# Der Proxy leitet die Domain per HTTPS auf Port ${PORT:-3000} dieses Servers weiter.
+services:
+  app:
+    image: ${IMAGE}:${TAG:-latest}
+    restart: unless-stopped
+    ports: ["${PORT:-3000}:3000"]
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TIME_ZONE: ${TIME_ZONE:-Europe/Berlin}
+      CHALLENGE_START: ${CHALLENGE_START:-2027-01-01}
+      CHALLENGE_END: ${CHALLENGE_END:-2027-12-31}
+    volumes: ["data:/data"]
+volumes:
+  data:

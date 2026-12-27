@@ -1,0 +1,21 @@
+# Für Server, auf denen Port 80 und 443 noch frei sind: Caddy holt das HTTPS-Zertifikat selbst.
+services:
+  app:
+    image: ${IMAGE}:${TAG:-latest}
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TIME_ZONE: ${TIME_ZONE:-Europe/Berlin}
+      CHALLENGE_START: ${CHALLENGE_START:-2027-01-01}
+      CHALLENGE_END: ${CHALLENGE_END:-2027-12-31}
+    volumes: ["data:/data"]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${PUBLIC_URL} --to app:3000
+    ports: ["80:80", "443:443"]
+    volumes: ["caddy:/data"]
+volumes:
+  data:
+  caddy:
