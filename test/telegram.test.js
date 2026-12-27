@@ -19,7 +19,7 @@ test('Telegram: verknüpfen, senden, blockierter Bot', async (t) => {
     return reply({ ok: true, result: {} });
   });
   const db = openDb(':memory:');
-  db.exec("INSERT INTO groups VALUES (1,'T','X'); INSERT INTO users (id,group_id,name,name_key,password,joined) VALUES (7,1,'A','a','x','2027-01-01')");
+  db.exec("INSERT INTO groups (id,name,code) VALUES (1,'T','X'); INSERT INTO users (id,group_id,name,name_key,password,joined) VALUES (7,1,'A','a','x','2027-01-01')");
   const telegram = await createTelegram({ token: 't', db });
   const chat = () => db.prepare('SELECT telegram_chat c FROM users').get().c;
 

@@ -10,7 +10,8 @@ export function openDb(file) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS groups (
-      id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE,
+      admin_id INTEGER
     );
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY,
@@ -28,6 +29,11 @@ export function openDb(file) {
       token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       seen INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS password_resets (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      token TEXT NOT NULL UNIQUE,
+      expires INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS entries (
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -47,7 +53,18 @@ export function openDb(file) {
       PRIMARY KEY (user_id, day, kind)
     ) WITHOUT ROWID;
   `);
+  // Datenbanken aus der Zeit vor den Gruppen-Admins nachrüsten
+  if (!db.pragma('table_info(groups)').some((c) => c.name === 'admin_id')) {
+    db.exec('ALTER TABLE groups ADD COLUMN admin_id INTEGER');
+  }
+  assignAdmins(db);
   return db;
+}
+
+/** Gruppen ohne (anwesenden) Admin bekommen die Person, die am längsten registriert ist. */
+export function assignAdmins(db) {
+  db.exec(`UPDATE groups SET admin_id = (SELECT min(id) FROM users WHERE group_id = groups.id)
+    WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = groups.admin_id AND group_id = groups.id)`);
 }
 
 export function getMeta(db, key, create) {

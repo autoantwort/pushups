@@ -30,6 +30,6 @@ Bei [@BotFather](https://t.me/BotFather) mit `/newbot` einen Bot anlegen und den
 
 ## Betrieb
 
-- **Passwort vergessen:** in der Konsole des Containers `node scripts/reset-password.js "Name"`
+- **Passwort vergessen:** Der Admin der Gruppe (wer sie gegründet hat) erstellt in den Einstellungen einen Link für die Person. Hat der Admin selbst sein Passwort vergessen: in der Konsole des Containers `node scripts/reset-password.js "Name"`
 - **Daten:** eine SQLite-Datenbank im Volume `data`. Darin liegt auch der Schlüssel für die Mitteilungen. Geht das Volume verloren, sind alle Einträge weg, also regelmäßig sichern.
 - **Zeitzone:** Der Tag wechselt um Mitternacht deutscher Zeit (`TIME_ZONE`).

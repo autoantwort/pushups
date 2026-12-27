@@ -152,6 +152,9 @@ button.circle:active { transform: scale(.95); }
 .tick { width: 26px; height: 26px; border-radius: 50%; background: var(--green); color: var(--on-green); display: grid; place-items: center; }
 .tick svg { width: 17px; stroke-width: 3; }
 
+.member-reset { flex-wrap: wrap; padding: 8px 0; }
+.member-reset .url { flex-basis: 100%; }
+
 .setup > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 12px 0; }
 .setup > li:last-child { padding-bottom: 0; }
 .setup > li + li { border-top: 1px solid var(--line); }

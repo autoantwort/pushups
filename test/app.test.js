@@ -92,6 +92,44 @@ test('Anmelden, falsches Passwort, abmelden, Konto löschen', async (t) => {
   assert.equal(ctx.db.prepare('SELECT count(*) n FROM groups').get().n, 0);
 });
 
+test('Admin: Link für neues Passwort, einmalig, befristet, nur für die eigene Gruppe', async (t) => {
+  const ctx = await setup(t, '2027-01-03T10:00:00Z');
+  const anna = ctx.client(), ben = ctx.client(), fremd = ctx.client(), handy = ctx.client();
+  const a = await anna('POST', '/register', { name: 'Anna', password: 'geheim123', groupName: 'Team' });
+  const b = await ben('POST', '/register', { name: 'Ben', password: 'geheim123', code: a.group.code });
+  const f = await fremd('POST', '/register', { name: 'Fremd', password: 'geheim123', groupName: 'Andere' });
+  assert.equal(b.group.admin, a.me);
+  const link = async (c, id) => {
+    const r = await c('POST', `/members/${id}/reset-link`);
+    return { status: r.status, token: r.url?.split('#')[1] };
+  };
+  assert.equal((await link(ben, a.me)).status, 403);
+  assert.equal((await link(fremd, b.me)).status, 404);
+  assert.equal((await link(anna, f.me)).status, 404);
+  assert.equal((await link(anna, a.me)).status, 400);
+  assert.equal((await link(ctx.client(), b.me)).status, 401);
+
+  const old = await link(anna, b.me), { token } = await link(anna, b.me);
+  assert.equal((await handy('POST', '/reset/check', { token: old.token })).status, 404, 'neuer Link ersetzt den alten');
+  assert.equal((await handy('POST', '/reset/check', { token })).name, 'Ben');
+  assert.equal((await handy('POST', '/reset', { token, password: 'kurz' })).status, 400);
+  const both = await Promise.all([1, 2].map(() => handy('POST', '/reset', { token, password: 'neuesPasswort' })));
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 404], 'nur einmal gültig');
+  assert.equal((await ben('GET', '/state')).status, 401, 'alte Anmeldung beendet');
+  assert.equal((await ben('POST', '/login', { name: 'Ben', password: 'geheim123' })).status, 401);
+  assert.equal((await ben('POST', '/login', { name: 'Ben', password: 'neuesPasswort' })).status, 200);
+
+  const late = await link(anna, b.me);
+  ctx.now = new Date('2027-01-04T10:00:01Z');
+  assert.equal((await handy('POST', '/reset', { token: late.token, password: 'neuesPasswort2' })).status, 404, 'abgelaufen');
+
+  const left = await link(anna, b.me);
+  await ben('POST', '/group/join', { code: f.group.code });
+  assert.equal((await handy('POST', '/reset/check', { token: left.token })).status, 404, 'nach Gruppenwechsel ungültig');
+  await fremd('DELETE', '/account');
+  assert.equal((await ben('GET', '/state')).group.admin, b.me, 'Admin geht über');
+});
+
 test('Erinnerungen: nur wenn offen, zur richtigen Zeit, nie doppelt', async (t) => {
   const ctx = await setup(t, '2027-01-03T17:59:00Z'); // 18:59 in Berlin
   const c = ctx.client();

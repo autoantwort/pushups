@@ -148,8 +148,38 @@ function Welcome({ onState }) {
         <button class="primary" disabled=${busy}>${isNew ? (found && !invite ? 'Gruppe gründen' : 'Mitmachen') : 'Anmelden'}</button>
         ${isNew && !invite && html`<button type="button" class="link" onClick=${() => setFound(!found)}>
           ${found ? 'Ich habe einen Einladungscode' : 'Kein Code? Neue Gruppe gründen'}</button>`}
+        ${!isNew && html`<p class="muted">Passwort vergessen? Der Admin deiner Gruppe kann dir einen Link für ein neues schicken.</p>`}
       </form>
     </main>`;
+}
+
+/* ---------- Neues Passwort ---------- */
+
+function ResetPassword({ token, onState, onCancel }) {
+  const [name, setName] = useState('');
+  const [invalid, setInvalid] = useState('');
+  const { busy, error, run } = useAction();
+  useEffect(() => {
+    api('POST', '/reset/check', { token }).then((r) => setName(r.name), (err) => setInvalid(err.message));
+  }, []);
+  const submit = (event) => {
+    event.preventDefault();
+    const { password } = Object.fromEntries(new FormData(event.currentTarget));
+    run(async () => onState(await api('POST', '/reset', { token, password })));
+  };
+  return html`<main class="welcome">
+    <form class="card" onSubmit=${submit}>
+      <h1>Neues Passwort</h1>
+      ${invalid && html`<${ErrorText}>${invalid}<//><button type="button" class="secondary" onClick=${onCancel}>Zur App</button>`}
+      ${name && html`
+        <p>Hallo ${name}, wähle dein neues Passwort. Auf allen anderen Geräten und in der App vom Home-Bildschirm meldest du dich danach damit neu an.</p>
+        <input name="username" autocomplete="username" value=${name} readonly hidden />
+        <label>Neues Passwort
+          <input name="password" type="password" required minlength="8" maxlength="200" autocomplete="new-password" />
+          <small>Mindestens 8 Zeichen</small></label>
+        <${ErrorText}>${error}<//>
+        <button class="primary" disabled=${busy}>Speichern und anmelden</button>`}
+    </form></main>`;
 }
 
 /* ---------- Heute ---------- */
@@ -261,20 +291,22 @@ function Setup({ state, setState, openSettings }) {
   return html`<section class="card"><h2>Noch einrichten</h2><ul class="setup">${steps}</ul></section>`;
 }
 
-function ShareButton({ group, primary }) {
+const ShareButton = ({ group, primary }) => html`<${ShareLink} url=${group.url} label="Einladen" primary=${primary}
+  text=${`Mach mit bei „${group.name}“: jeden Tag Liegestütze, das ganze Jahr 2027.`} />`;
+
+function ShareLink({ url, text, label, primary }) {
   const [copied, setCopied] = useState(false);
   const share = async () => {
-    const text = `Mach mit bei „${group.name}“: jeden Tag Liegestütze, das ganze Jahr 2027.`;
     try {
-      if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text, url: group.url });
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) await navigator.share({ text, url });
       else {
-        await navigator.clipboard.writeText(group.url);
+        await navigator.clipboard.writeText(url);
         setCopied(true);
         setTimeout(() => setCopied(false), 2500);
       }
-    } catch { /* Teilen abgebrochen, der Link steht unter „Gruppe“ */ }
+    } catch { /* Teilen abgebrochen, der Link steht auch als Text da */ }
   };
-  return html`<button class=${primary ? 'primary' : 'secondary'} onClick=${share}>${copied ? 'Link kopiert' : 'Einladen'}</button>`;
+  return html`<button class=${primary ? 'primary' : 'secondary'} onClick=${share}>${copied ? 'Link kopiert' : label}</button>`;
 }
 
 function Countdown({ state }) {
@@ -324,7 +356,7 @@ function Group({ state, showYear }) {
       <li class="card" key=${member.id}>
         <button class="board-main" onClick=${() => showYear(member.id)} aria-label=${`Jahr von ${member.name} ansehen`}>
           <${Avatar} member=${member} index=${index} />
-          <span class="name">${member.name}${member.id === state.me && html` <em>Du</em>`}
+          <span class="name">${member.name}${member.id === state.me && html` <em>Du</em>`}${member.id === state.group.admin && html` <em>Admin</em>`}
             <small>${number(done)} geschafft, ${number(missed.length)} verpasst${total ? `, ${number(total)}\u00a0Stück` : ''}</small></span>
           <span class="streak"><strong>${streak}</strong><small>${streak === 1 ? 'Tag' : 'Tage'} Serie</small></span>
         </button>
@@ -401,6 +433,26 @@ const Switch = ({ label, hint, checked, disabled, onChange }) => html`<label cla
   <span>${label}${hint && html`<small>${hint}</small>`}</span>
   <input type="checkbox" role="switch" checked=${checked} disabled=${disabled} onChange=${(e) => { const on = e.target.checked; e.target.checked = checked; onChange(on); }} /></label>`;
 
+/** Nur für den Admin der Gruppe sichtbar. */
+function MemberPasswords({ state }) {
+  const [link, setLink] = useState(null); // { id, url }
+  const { busy, error, run } = useAction();
+  const others = state.members.filter((m) => m.id !== state.me);
+  if (state.group.admin !== state.me || !others.length) return null;
+  return html`<section class="card"><h2>Passwort vergessen?</h2>
+    <p class="muted">Als Admin kannst du anderen einen Link für ein neues Passwort schicken. Er gilt 24 Stunden und nur einmal. Schick ihn nur der Person selbst, denn wer ihn öffnet, kommt in ihr Konto.</p>
+    <ul class="people">${others.map((m) => html`<li key=${m.id} class="member-reset">
+      <${Avatar} member=${m} index=${state.members.indexOf(m)} />
+      <span class="name">${m.name}</span>
+      ${link?.id === m.id
+        ? html`<${ShareLink} url=${link.url} label="Link teilen" primary text=${`Hallo ${m.name}, hier kannst du dein neues Passwort für die Liegestütze-Challenge setzen:`} />
+            <p class="url">${link.url}</p>`
+        : html`<button class="secondary" disabled=${busy} aria-label=${`Passwort-Link für ${m.name} erstellen`}
+            onClick=${() => run(async () => setLink({ id: m.id, ...await api('POST', `/members/${m.id}/reset-link`) }))}>Link erstellen</button>`}
+    </li>`)}</ul>
+    <${ErrorText}>${error}<//></section>`;
+}
+
 function Settings({ state, setState, me, signOut }) {
   const [thisDevice, setThisDevice] = useState(false);
   const [telegramUrl, setTelegramUrl] = useState('');
@@ -445,6 +497,7 @@ function Settings({ state, setState, me, signOut }) {
         <button class="secondary" disabled=${prefs.busy} onClick=${() => prefs.run(async () => { setTested(false); await api('POST', '/notify/test'); setTested(true); })}>Testnachricht schicken</button>
         ${tested && html`<p class="muted" role="status">Verschickt. Sie sollte in ein paar Sekunden da sein.</p>`}`}
     </section>
+    <${MemberPasswords} state=${state} />
     <section class="card"><h2>Gruppe wechseln</h2>
       <p class="muted">Du bist in „${state.group.name}“. Deine Einträge nimmst du mit.</p>
       <form class="inline" onSubmit=${(e) => { e.preventDefault(); const form = e.currentTarget;
@@ -497,6 +550,7 @@ function App() {
   const [saving, setSaving] = useState('');
   const [invite, setInvite] = useState(null);
   const inviteAction = useAction();
+  const [resetToken, setResetToken] = useState(location.pathname === '/reset' ? location.hash.slice(1) : null);
   const [, rerender] = useState(0);
   const version = useRef(0); // verwirft Antworten, die älter sind als die letzte Änderung
   const signedIn = useRef(false);
@@ -575,6 +629,10 @@ function App() {
     };
   }, []);
 
+  if (resetToken !== null) {
+    const leave = () => { history.replaceState(null, '', '/'); setResetToken(null); };
+    return html`<${ResetPassword} token=${resetToken} onCancel=${leave} onState=${(next) => { pending = {}; leave(); setState(next); }} />`;
+  }
   if (state === undefined) {
     return html`<div class="loading">${loadError
       ? html`<p>${loadError}</p><button class="secondary" onClick=${refresh}>Erneut versuchen</button>`

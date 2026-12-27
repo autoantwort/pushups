@@ -4,10 +4,12 @@ import { fileURLToPath } from 'node:url';
 import {
   SESSION_DAYS, checkPassword, createLimiter, hashPassword, hashToken, nameKey, newGroupCode, newToken,
 } from './auth.js';
+import { assignAdmins } from './db.js';
 import { isValidSubscription, loadEntries } from './notify.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const MAX_MEMBERS = 50;
+const RESET_HOURS = 24;
 
 class ApiError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -95,8 +97,15 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
     if (memberCount(group.id) >= MAX_MEMBERS) fail(409, 'Diese Gruppe ist voll.');
     return group.id;
   };
-  const dropEmptyGroups = () =>
+  /** Nach jedem Austritt: leere Gruppen löschen, verwaiste an das nächste Mitglied übergeben. */
+  const tidyGroups = () => {
     db.prepare('DELETE FROM groups WHERE id NOT IN (SELECT group_id FROM users)').run();
+    assignAdmins(db);
+  };
+  const checkNewPassword = (password) => {
+    if (typeof password !== 'string' || password.length < 8) fail(400, 'Passwort: mindestens 8 Zeichen.');
+    if (password.length > 200) fail(400, 'Passwort: höchstens 200 Zeichen.');
+  };
 
   function stateFor(id) {
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
@@ -107,7 +116,7 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
       ...challenge,
       today: clock.local().day,
       me: user.id,
-      group: { name: group.name, code: group.code, url: `${publicUrl}/join/${group.code}` },
+      group: { name: group.name, code: group.code, admin: group.admin_id, url: `${publicUrl}/join/${group.code}` },
       members,
       prefs: {
         remindAt: user.remind_at, lastCall: !!user.last_call, morningAfter: !!user.morning_after,
@@ -126,8 +135,7 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
   api.post('/register', limitIp, async (req, res) => {
     const name = text(req.body.name, 'Name', 2, 24);
     const { password } = req.body;
-    if (typeof password !== 'string' || password.length < 8) fail(400, 'Passwort: mindestens 8 Zeichen.');
-    if (password.length > 200) fail(400, 'Passwort: höchstens 200 Zeichen.');
+    checkNewPassword(password);
     const groupName = req.body.code ? null : text(req.body.groupName, 'Gruppenname', 2, 40);
     if (req.body.code) joinable(req.body.code);
     const hash = await hashPassword(password);
@@ -136,8 +144,10 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
         fail(409, `„${name}“ ist schon vergeben. Nimm zum Beispiel noch den ersten Buchstaben deines Nachnamens dazu.`);
       }
       const groupId = groupName ? createGroup(groupName) : joinable(req.body.code);
-      return Number(db.prepare('INSERT INTO users (group_id, name, name_key, password, joined) VALUES (?, ?, ?, ?, ?)')
+      const userId = Number(db.prepare('INSERT INTO users (group_id, name, name_key, password, joined) VALUES (?, ?, ?, ?, ?)')
         .run(groupId, name, nameKey(name), hash, clock.local().day).lastInsertRowid);
+      assignAdmins(db);
+      return userId;
     })();
     startSession(res, id);
     res.status(201).json(stateFor(id));
@@ -160,6 +170,29 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
     const token = readToken(req);
     if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(hashToken(token));
     res.clearCookie('session', cookieOptions).json({});
+  });
+
+  const findReset = (token) =>
+    db.prepare(`SELECT u.id, u.name FROM password_resets r JOIN users u ON u.id = r.user_id
+      WHERE r.token = ? AND r.expires > ?`).get(hashToken(String(token)), clock.ms())
+      ?? fail(404, 'Dieser Link ist abgelaufen oder wurde schon benutzt. Lass dir einen neuen schicken.');
+
+  api.post('/reset/check', limitIp, (req, res) => res.json({ name: findReset(req.body.token).name }));
+
+  api.post('/reset', limitIp, async (req, res) => {
+    const { token, password } = req.body;
+    checkNewPassword(password);
+    findReset(token);
+    const hash = await hashPassword(password);
+    const id = db.transaction(() => {
+      const user = findReset(token); // erneut prüfen: der Link gilt nur einmal
+      db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(user.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id);
+      db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hash, user.id);
+      return user.id;
+    })();
+    startSession(res, id);
+    res.json(stateFor(id));
   });
 
   api.use(requireUser);
@@ -187,12 +220,27 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
     res.json(stateFor(req.user.id));
   });
 
+  api.post('/members/:id/reset-link', (req, res) => {
+    const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(req.user.group_id);
+    if (group.admin_id !== req.user.id) fail(403, 'Das kann nur der Admin der Gruppe.');
+    const member = db.prepare('SELECT id FROM users WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
+    if (!member) fail(404, 'Diese Person ist nicht in deiner Gruppe.');
+    if (member.id === req.user.id) fail(400, 'Für dich selbst geht das nicht.');
+    const token = newToken();
+    db.prepare('INSERT OR REPLACE INTO password_resets (user_id, token, expires) VALUES (?, ?, ?)')
+      .run(member.id, hashToken(token), clock.ms() + RESET_HOURS * 3600e3);
+    // Hinter dem # bleibt der Schlüssel im Browser und landet nicht in Server-Logs.
+    res.json({ url: `${publicUrl}/reset#${token}` });
+  });
+
   api.post('/group/join', limitIp, (req, res) => {
     db.transaction(() => {
       const group = findGroup(req.body.code);
       if (group.id === req.user.group_id) fail(409, 'In dieser Gruppe bist du schon.');
       db.prepare('UPDATE users SET group_id = ? WHERE id = ?').run(joinable(group.code), req.user.id);
-      dropEmptyGroups();
+      // Links vom bisherigen Admin verlieren mit dem Austritt ihre Gültigkeit.
+      db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(req.user.id);
+      tidyGroups();
     })();
     res.json(stateFor(req.user.id));
   });
@@ -241,7 +289,7 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
   api.delete('/account', (req, res) => {
     db.transaction(() => {
       db.prepare('DELETE FROM users WHERE id = ?').run(req.user.id);
-      dropEmptyGroups();
+      tidyGroups();
     })();
     res.clearCookie('session', cookieOptions).json({});
   });
@@ -251,7 +299,7 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
 
   app.get('/healthz', (req, res) => res.set('Cache-Control', 'no-store').send(process.env.VERSION || 'dev'));
   app.use(express.static(PUBLIC, { setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
-  app.get('/join/:code', (req, res) => res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: PUBLIC }));
+  app.get(['/join/:code', '/reset'], (req, res) => res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: PUBLIC }));
 
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);
