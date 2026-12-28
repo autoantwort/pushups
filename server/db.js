@@ -15,7 +15,6 @@ export function openDb(file) {
     );
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY,
-      group_id INTEGER NOT NULL REFERENCES groups(id),
       name TEXT NOT NULL,
       name_key TEXT NOT NULL UNIQUE,
       password TEXT NOT NULL,
@@ -24,6 +23,12 @@ export function openDb(file) {
       last_call INTEGER NOT NULL DEFAULT 1,
       morning_after INTEGER NOT NULL DEFAULT 1,
       telegram_chat TEXT
+    );
+    CREATE TABLE IF NOT EXISTS memberships (
+      id INTEGER PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+      UNIQUE (group_id, user_id)
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY,
@@ -57,14 +62,23 @@ export function openDb(file) {
   if (!db.pragma('table_info(groups)').some((c) => c.name === 'admin_id')) {
     db.exec('ALTER TABLE groups ADD COLUMN admin_id INTEGER');
   }
+  // Früher gehörte jede Person zu genau einer Gruppe, gespeichert in users.group_id.
+  if (db.pragma('table_info(users)').some((c) => c.name === 'group_id')) {
+    if (file !== ':memory:') db.prepare('VACUUM INTO ?').run(`${file}.vor-gruppen-${Date.now()}.bak`);
+    db.transaction(() => {
+      db.exec(`INSERT OR IGNORE INTO memberships (user_id, group_id) SELECT id, group_id FROM users ORDER BY id;
+        ALTER TABLE users DROP COLUMN group_id;`);
+    })();
+  }
   assignAdmins(db);
   return db;
 }
 
-/** Gruppen ohne (anwesenden) Admin bekommen die Person, die am längsten registriert ist. */
+/** Gruppen ohne (anwesenden) Admin bekommen die Person, die am längsten dabei ist. */
 export function assignAdmins(db) {
-  db.exec(`UPDATE groups SET admin_id = (SELECT min(id) FROM users WHERE group_id = groups.id)
-    WHERE NOT EXISTS (SELECT 1 FROM users WHERE id = groups.admin_id AND group_id = groups.id)`);
+  db.exec(`UPDATE groups SET admin_id = (
+      SELECT user_id FROM memberships WHERE group_id = groups.id ORDER BY id LIMIT 1)
+    WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE user_id = groups.admin_id AND group_id = groups.id)`);
 }
 
 export function getMeta(db, key, create) {

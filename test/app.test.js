@@ -61,9 +61,9 @@ test('Gruppe: gründen, beitreten, abhaken, gegenseitig sehen', async (t) => {
   assert.equal((await anna('GET', '/state')).status, 401);
   let a = await anna('POST', '/register', { name: 'Anna', password: 'geheim123', groupName: 'Die Fünf' });
   assert.equal(a.status, 201);
-  assert.equal((await ben('POST', '/register', { name: 'anna', password: 'geheim123', code: a.group.code })).status, 409);
+  assert.equal((await ben('POST', '/register', { name: 'anna', password: 'geheim123', code: a.groups[0].code })).status, 409);
   assert.equal((await ben('POST', '/register', { name: 'Ben', password: 'geheim123', code: 'FALSCH' })).status, 404);
-  await ben('POST', '/register', { name: 'Ben', password: 'geheim123', code: a.group.code.toLowerCase() });
+  await ben('POST', '/register', { name: 'Ben', password: 'geheim123', code: a.groups[0].code.toLowerCase() });
 
   assert.equal((await anna('PUT', '/entries/2027-01-03', { done: true })).status, 200);
   await anna('PUT', '/entries/2027-01-03', { done: true, count: 25 });
@@ -96,16 +96,16 @@ test('Admin: Link für neues Passwort, einmalig, befristet, nur für die eigene 
   const ctx = await setup(t, '2027-01-03T10:00:00Z');
   const anna = ctx.client(), ben = ctx.client(), fremd = ctx.client(), handy = ctx.client();
   const a = await anna('POST', '/register', { name: 'Anna', password: 'geheim123', groupName: 'Team' });
-  const b = await ben('POST', '/register', { name: 'Ben', password: 'geheim123', code: a.group.code });
+  const b = await ben('POST', '/register', { name: 'Ben', password: 'geheim123', code: a.groups[0].code });
   const f = await fremd('POST', '/register', { name: 'Fremd', password: 'geheim123', groupName: 'Andere' });
-  assert.equal(b.group.admin, a.me);
+  assert.equal(b.groups[0].admin, a.me);
   const link = async (c, id) => {
     const r = await c('POST', `/members/${id}/reset-link`);
     return { status: r.status, token: r.url?.split('#')[1] };
   };
   assert.equal((await link(ben, a.me)).status, 403);
-  assert.equal((await link(fremd, b.me)).status, 404);
-  assert.equal((await link(anna, f.me)).status, 404);
+  assert.equal((await link(fremd, b.me)).status, 403);
+  assert.equal((await link(anna, f.me)).status, 403);
   assert.equal((await link(anna, a.me)).status, 400);
   assert.equal((await link(ctx.client(), b.me)).status, 401);
 
@@ -124,10 +124,42 @@ test('Admin: Link für neues Passwort, einmalig, befristet, nur für die eigene 
   assert.equal((await handy('POST', '/reset', { token: late.token, password: 'neuesPasswort2' })).status, 404, 'abgelaufen');
 
   const left = await link(anna, b.me);
-  await ben('POST', '/group/join', { code: f.group.code });
-  assert.equal((await handy('POST', '/reset/check', { token: left.token })).status, 404, 'nach Gruppenwechsel ungültig');
+  await ben('POST', '/groups/join', { code: f.groups[0].code });
+  assert.equal((await handy('POST', '/reset/check', { token: left.token })).name, 'Ben');
+  await ben('DELETE', `/groups/${a.groups[0].id}`);
+  assert.equal((await handy('POST', '/reset/check', { token: left.token })).status, 404, 'nach dem Austritt ungültig');
   await fremd('DELETE', '/account');
-  assert.equal((await ben('GET', '/state')).group.admin, b.me, 'Admin geht über');
+  assert.equal((await ben('GET', '/state')).groups[0].admin, b.me, 'Admin geht über');
+});
+
+test('Mehrere Gruppen: Haken zählt überall, Fremde sehen sich nicht', async (t) => {
+  const ctx = await setup(t, '2027-01-03T10:00:00Z');
+  const anna = ctx.client(), ben = ctx.client(), cem = ctx.client();
+  const reg = (c, name, extra) => c('POST', '/register', { name, password: 'geheim123', ...extra });
+  const names = (state) => state.members.map((m) => m.name);
+  const b = await reg(ben, 'Ben', { groupName: 'Uni' });
+  const c = await reg(cem, 'Cem', { groupName: 'Verein' });
+  let a = await reg(anna, 'Anna', { code: b.groups[0].code });
+  a = await anna('POST', '/groups/join', { code: c.groups[0].code });
+  assert.deepEqual(a.groups.map((g) => g.name), ['Uni', 'Verein']);
+  assert.deepEqual(a.groups.map((g) => g.members), [[b.me, a.me], [c.me, a.me]]);
+  assert.deepEqual(names(a), ['Ben', 'Cem', 'Anna']);
+  assert.equal((await anna('POST', '/groups/join', { code: c.groups[0].code })).status, 409);
+
+  await anna('PUT', '/entries/2027-01-03', { done: true, count: 12 });
+  for (const [client, other, hidden] of [[ben, 'Ben', 'Verein'], [cem, 'Cem', 'Uni']]) {
+    const state = await client('GET', '/state');
+    assert.deepEqual(names(state), [other, 'Anna']);
+    assert.deepEqual(state.members[1].entries, { '2027-01-03': [12, 0] });
+    assert.ok(!JSON.stringify(state).includes(hidden));
+  }
+
+  a = await anna('POST', '/groups', { name: 'Familie' });
+  assert.equal(a.groups[2].admin, a.me);
+  assert.equal((await anna('DELETE', `/groups/${c.groups[0].id}`)).groups.length, 2);
+  assert.deepEqual(names(await cem('GET', '/state')), ['Cem']);
+  assert.equal((await anna('DELETE', `/groups/${c.groups[0].id}`)).status, 404);
+  assert.equal((await cem('DELETE', `/groups/${c.groups[0].id}`)).status, 409, 'letzte Gruppe bleibt');
 });
 
 test('Erinnerungen: nur wenn offen, zur richtigen Zeit, nie doppelt', async (t) => {

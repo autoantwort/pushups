@@ -189,6 +189,9 @@ button.circle:active { transform: scale(.95); }
 .chips { display: flex; gap: 8px; overflow-x: auto; margin-inline: -16px; padding: 3px 16px; scrollbar-width: none; }
 .chips button { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 14px 5px 5px; min-height: 46px; border-radius: 23px; font-weight: 600; }
 .chips [aria-pressed=true] { background: var(--card); box-shadow: inset 0 0 0 2px var(--ink); }
+.group-chips button { padding: 5px 18px; }
+.group-chips .add { color: var(--link); }
+
 .figures { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; padding: 4px 18px; }
 .figures div { display: flex; flex-direction: column-reverse; }
 .figures dd { font: 800 42px/1 var(--cond); }

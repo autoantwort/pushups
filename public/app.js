@@ -112,7 +112,7 @@ function Welcome({ onState }) {
     if (invite) data.code = invite.code;
     run(async () => {
       const state = await api('POST', mode === 'new' ? '/register' : '/login', data);
-      onState(state, mode === 'login' && invite && invite.code !== state.group.code ? invite : null);
+      onState(state, mode === 'login' && invite && !state.groups.some((g) => g.code === invite.code) ? invite : null);
     });
   };
   const isNew = mode === 'new';
@@ -246,6 +246,16 @@ function Week({ state, me, day, setDay }) {
   })}</nav>`;
 }
 
+/** Auswahl der angezeigten Gruppe. Mit onAdd auch bei nur einer Gruppe sichtbar. */
+function GroupPicker({ state, setGroup, onAdd }) {
+  if (state.groups.length < 2 && !onAdd) return null;
+  return html`<div class="chips group-chips" role="group" aria-label="Gruppe auswählen">
+    ${state.groups.length > 1 && state.groups.map((g) => html`
+      <button key=${g.id} aria-pressed=${g.id === state.group.id} onClick=${() => setGroup(g.id)}>${g.name}</button>`)}
+    ${onAdd && html`<button class="add" onClick=${onAdd}>+ Weitere Gruppe</button>`}
+  </div>`;
+}
+
 function GroupToday({ state, day }) {
   const done = state.members.filter((m) => m.entries[day]).length;
   const all = done === state.members.length;
@@ -333,6 +343,7 @@ function Today(props) {
         <${Court} key=${day} state=${state} day=${day} entry=${me.entries[day]} save=${props.save} saving=${props.saving} />`}
       </div>
       <div><${Setup} ...${props} />
+        <${GroupPicker} ...${props} />
         ${before ? html`<section class="card"><h2>${state.group.name}</h2>
           <ul class="people">${state.members.map((m, i) => html`<li key=${m.id}><${Avatar} member=${m} index=${i} />
             <span class="name">${m.name}${m.id === state.me && html` <em>Du</em>`}</span></li>`)}</ul></section>`
@@ -342,7 +353,7 @@ function Today(props) {
 
 /* ---------- Gruppe ---------- */
 
-function Group({ state, showYear }) {
+function Group({ state, showYear, setGroup, openSettings }) {
   const last = state.today < state.end ? state.today : state.end;
   const recent = Array.from({ length: 14 }, (_, i) => addDays(last, i - 13));
   const rows = state.members
@@ -350,6 +361,7 @@ function Group({ state, showYear }) {
     .sort((a, b) => b.streak - a.streak || b.done - a.done || a.index - b.index);
   const total = rows.reduce((sum, r) => sum + r.total, 0);
   return html`
+    <${GroupPicker} state=${state} setGroup=${setGroup} onAdd=${openSettings} />
     <div class="day-head"><h1>${state.group.name}</h1>
       <p class="muted">${plural(state.members.length, 'Person', 'Personen')}${total ? `, zusammen ${plural(total, 'Liegestütz', 'Liegestütze')}` : ''}</p></div>
     <ul class="board">${rows.map(({ member, index, first, streak, done, missed, total }) => html`
@@ -433,16 +445,53 @@ const Switch = ({ label, hint, checked, disabled, onChange }) => html`<label cla
   <span>${label}${hint && html`<small>${hint}</small>`}</span>
   <input type="checkbox" role="switch" checked=${checked} disabled=${disabled} onChange=${(e) => { const on = e.target.checked; e.target.checked = checked; onChange(on); }} /></label>`;
 
-/** Nur für den Admin der Gruppe sichtbar. */
+function MyGroups({ state, setState, setGroup }) {
+  const [creating, setCreating] = useState(false);
+  const [leaving, setLeaving] = useState(null);
+  const { busy, error, run } = useAction();
+  const add = (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    run(async () => {
+      const next = creating ? await api('POST', '/groups', { name: form.value.value })
+        : await api('POST', '/groups/join', { code: form.value.value });
+      form.reset();
+      setCreating(false);
+      setState(next);
+      setGroup(next.groups.at(-1).id);
+    });
+  };
+  const leave = (id) => run(async () => { setState(await api('DELETE', `/groups/${id}`)); setLeaving(null); });
+  return html`<section class="card"><h2>Deine Gruppen</h2>
+    <p class="muted">Dein Haken zählt in allen Gruppen. Die Leute sehen nur die Gruppe, in der sie selbst sind.</p>
+    <ul class="people">${state.groups.map((g) => html`<li key=${g.id}>
+      <span class="name">${g.name}<small>${plural(g.members.length, 'Person', 'Personen')}</small></span>
+      ${state.groups.length > 1 && (leaving === g.id
+        ? html`<button class="danger" disabled=${busy} onClick=${() => leave(g.id)}>Wirklich verlassen</button>
+            <button class="link" onClick=${() => setLeaving(null)}>Nein</button>`
+        : html`<button class="link" aria-label=${`${g.name} verlassen`} onClick=${() => setLeaving(g.id)}>Verlassen</button>`)}
+    </li>`)}</ul>
+    <form class="inline" onSubmit=${add}>
+      ${creating
+        ? html`<input key="name" name="value" aria-label="Name der neuen Gruppe" placeholder="Gruppenname" required minlength="2" maxlength="40" autocomplete="off" />`
+        : html`<input key="code" name="value" class="code-input" aria-label="Einladungscode" placeholder="Einladungscode" required autocomplete="off" autocapitalize="characters" spellcheck="false" />`}
+      <button class="secondary" disabled=${busy}>${creating ? 'Gründen' : 'Beitreten'}</button></form>
+    <${ErrorText}>${error}<//>
+    <button class="link" onClick=${() => setCreating(!creating)}>${creating ? 'Mit Einladungscode beitreten' : 'Neue Gruppe gründen'}</button>
+  </section>`;
+}
+
+/** Nur für Admins sichtbar, zeigt die Leute aus allen Gruppen, die man verwaltet. */
 function MemberPasswords({ state }) {
   const [link, setLink] = useState(null); // { id, url }
   const { busy, error, run } = useAction();
-  const others = state.members.filter((m) => m.id !== state.me);
-  if (state.group.admin !== state.me || !others.length) return null;
+  const managed = new Set(state.groups.filter((g) => g.admin === state.me).flatMap((g) => g.members));
+  const others = state.everyone.filter((m) => m.id !== state.me && managed.has(m.id));
+  if (!others.length) return null;
   return html`<section class="card"><h2>Passwort vergessen?</h2>
-    <p class="muted">Als Admin kannst du anderen einen Link für ein neues Passwort schicken. Er gilt 24 Stunden und nur einmal. Schick ihn nur der Person selbst, denn wer ihn öffnet, kommt in ihr Konto.</p>
+    <p class="muted">Als Admin kannst du anderen einen Link für ein neues Passwort schicken. Er gilt 24 Stunden und nur einmal. Schick ihn nur der Person selbst, denn wer ihn öffnet, kommt in ihr Konto. Hat sie Erinnerungen an, bekommt sie einen Hinweis.</p>
     <ul class="people">${others.map((m) => html`<li key=${m.id} class="member-reset">
-      <${Avatar} member=${m} index=${state.members.indexOf(m)} />
+      <${Avatar} member=${m} index=${state.everyone.indexOf(m)} />
       <span class="name">${m.name}</span>
       ${link?.id === m.id
         ? html`<${ShareLink} url=${link.url} label="Link teilen" primary text=${`Hallo ${m.name}, hier kannst du dein neues Passwort für die Liegestütze-Challenge setzen:`} />
@@ -453,12 +502,12 @@ function MemberPasswords({ state }) {
     <${ErrorText}>${error}<//></section>`;
 }
 
-function Settings({ state, setState, me, signOut }) {
+function Settings({ state, setState, setGroup, me, signOut }) {
   const [thisDevice, setThisDevice] = useState(false);
   const [telegramUrl, setTelegramUrl] = useState('');
   const [tested, setTested] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const push = useAction(), prefs = useAction(), group = useAction(), account = useAction();
+  const push = useAction(), prefs = useAction(), account = useAction();
   const reachable = state.hasPush || state.telegram?.linked;
 
   useEffect(() => {
@@ -497,14 +546,8 @@ function Settings({ state, setState, me, signOut }) {
         <button class="secondary" disabled=${prefs.busy} onClick=${() => prefs.run(async () => { setTested(false); await api('POST', '/notify/test'); setTested(true); })}>Testnachricht schicken</button>
         ${tested && html`<p class="muted" role="status">Verschickt. Sie sollte in ein paar Sekunden da sein.</p>`}`}
     </section>
+    <${MyGroups} state=${state} setState=${setState} setGroup=${setGroup} />
     <${MemberPasswords} state=${state} />
-    <section class="card"><h2>Gruppe wechseln</h2>
-      <p class="muted">Du bist in „${state.group.name}“. Deine Einträge nimmst du mit.</p>
-      <form class="inline" onSubmit=${(e) => { e.preventDefault(); const form = e.currentTarget;
-        group.run(async () => { setState(await api('POST', '/group/join', { code: form.code.value })); form.reset(); }); }}>
-        <input name="code" class="code-input" aria-label="Einladungscode" placeholder="Code" required autocomplete="off" autocapitalize="characters" spellcheck="false" />
-        <button class="secondary" disabled=${group.busy}>Wechseln</button></form>
-      <${ErrorText}>${group.error}<//></section>
     <section class="card"><h2>Konto</h2>
       <div class="buttons">
         <button class="secondary" disabled=${account.busy} onClick=${() => account.run(() => signOut('POST', '/logout'))}>Abmelden</button>
@@ -527,6 +570,7 @@ const TABS = [
 // Änderungen, die noch nicht auf dem Server sind: { [tag]: { done, count } }
 let pending = {};
 let sendTimer;
+let loadedVersion;
 
 function withPending(state) {
   if (!state || !Object.keys(pending).length) return state;
@@ -548,6 +592,7 @@ function App() {
   const [day, setDay] = useState(null); // null: immer der heutige Tag
   const [person, setPerson] = useState(null);
   const [saving, setSaving] = useState('');
+  const [groupId, setGroupId] = useState(() => { try { return Number(localStorage.getItem('gruppe')); } catch { return 0; } });
   const [invite, setInvite] = useState(null);
   const inviteAction = useAction();
   const [resetToken, setResetToken] = useState(location.pathname === '/reset' ? location.hash.slice(1) : null);
@@ -559,10 +604,18 @@ function App() {
   const setState = (next) => { version.current++; setServerState(next); setLoadError(''); };
   const setTab = (next) => { setTabState(next); scrollTo(0, 0); };
 
-  const refresh = async () => {
+  const setGroup = (id) => {
+    setGroupId(id);
+    try { localStorage.setItem('gruppe', id); } catch { /* dann eben nur bis zum Schließen */ }
+  };
+
+  const refresh = async (returning) => {
     const v = version.current;
     try {
       const next = await api('GET', '/state');
+      // Nach einem Update beim Zurückkehren neu laden, damit Oberfläche und Server zusammenpassen.
+      loadedVersion ??= next.version;
+      if (returning === true && next.version !== loadedVersion && !Object.keys(pending).length) return location.reload();
       if (v === version.current) setState(next);
     } catch (err) {
       if (err.status === 401) setState(null);
@@ -610,10 +663,10 @@ function App() {
       const sub = await pushSubscription().catch(() => null);
       if (sub && Notification.permission === 'granted') api('POST', '/push', { sub: sub.toJSON() }).then(setState, () => {});
     });
-    const onVisible = () => {
+    const onVisible = (event) => {
       if (document.visibilityState === 'hidden') { if (Object.keys(pending).length) flush({ keepalive: true }); return; }
       if (Object.keys(pending).length) flush();
-      else if (signedIn.current) refresh();
+      else if (signedIn.current) refresh(event?.type === 'visibilitychange');
     };
     const onOnline = () => onVisible();
     const onMessage = (e) => e.data?.open && openUrl(e.data.open);
@@ -642,11 +695,14 @@ function App() {
     return html`<${Welcome} onState=${(next, otherGroup) => { history.replaceState(null, '', '/'); setState(next); setInvite(otherGroup); setDay(null); setTab('today'); }} />`;
   }
 
-  const view = withPending(state);
+  const all = withPending(state);
+  const group = all.groups.find((g) => g.id === groupId) ?? all.groups[0];
+  // Die Ansichten arbeiten mit der gewählten Gruppe, `everyone` sind die Leute aus allen Gruppen.
+  const view = { ...all, group, everyone: all.members, members: group.members.map((id) => all.members.find((m) => m.id === id)) };
   const me = view.members.find((m) => m.id === view.me);
   const latest = view.today < view.end ? view.today : view.end;
   const props = {
-    state: view, me, setState, save, saving,
+    state: view, me, setState, setGroup, save, saving,
     day: day && day >= view.start && day <= latest ? day : latest,
     setDay: (d) => setDay(d === latest ? null : d),
     openDay: (d) => { setDay(d); setTab('today'); },
@@ -673,11 +729,11 @@ function App() {
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.7" /><circle cx="8" cy="17" r="2.7" /></svg></button>
     </header>
     <main class=${`view view-${tab}`}>
-      ${invite && invite.code !== view.group.code && html`<section class="card"><h2>Zu „${invite.name}“ wechseln?</h2>
-        <p class="muted">Du bist gerade in „${view.group.name}“. Deine Einträge nimmst du mit.</p>
+      ${invite && !view.groups.some((g) => g.code === invite.code) && html`<section class="card"><h2>Bei „${invite.name}“ mitmachen?</h2>
+        <p class="muted">Deine bisherigen Gruppen bleiben, und dein Haken zählt überall. Die neue Gruppe sieht auch deine bisherigen Einträge.</p>
         <${ErrorText}>${inviteAction.error}<//>
-        <div class="buttons"><button class="primary" disabled=${inviteAction.busy} onClick=${() => inviteAction.run(async () => { setState(await api('POST', '/group/join', { code: invite.code })); setInvite(null); })}>Wechseln</button>
-        <button class="link" onClick=${() => setInvite(null)}>Hierbleiben</button></div></section>`}
+        <div class="buttons"><button class="primary" disabled=${inviteAction.busy} onClick=${() => inviteAction.run(async () => { const next = await api('POST', '/groups/join', { code: invite.code }); setState(next); setGroup(next.groups.at(-1).id); setInvite(null); })}>Beitreten</button>
+        <button class="link" onClick=${() => setInvite(null)}>Nein danke</button></div></section>`}
       <${View} ...${props} />
     </main>`;
 }

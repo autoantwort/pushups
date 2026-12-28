@@ -12,6 +12,7 @@ const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
 const VERSION_FILE = new URL('../VERSION', import.meta.url);
 const VERSION = existsSync(VERSION_FILE) ? readFileSync(VERSION_FILE, 'utf8').trim() : 'dev';
 const MAX_MEMBERS = 50;
+const MAX_GROUPS = 20;
 const RESET_HOURS = 24;
 
 class ApiError extends Error {
@@ -90,7 +91,7 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
     return db.prepare('SELECT * FROM groups WHERE code = ?').get(key)
       ?? fail(404, 'Diesen Einladungscode gibt es nicht.');
   };
-  const memberCount = (id) => db.prepare('SELECT count(*) n FROM users WHERE group_id = ?').get(id).n;
+  const memberCount = (id) => db.prepare('SELECT count(*) n FROM memberships WHERE group_id = ?').get(id).n;
   const createGroup = (name) => {
     const { lastInsertRowid } = db.prepare('INSERT INTO groups (name, code) VALUES (?, ?)').run(name, newGroupCode());
     return Number(lastInsertRowid);
@@ -102,7 +103,17 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
   };
   /** Nach jedem Austritt: leere Gruppen löschen, verwaiste an das nächste Mitglied übergeben. */
   const tidyGroups = () => {
-    db.prepare('DELETE FROM groups WHERE id NOT IN (SELECT group_id FROM users)').run();
+    db.prepare('DELETE FROM groups WHERE id NOT IN (SELECT group_id FROM memberships)').run();
+    assignAdmins(db);
+  };
+  const addMember = (userId, groupId) => {
+    if (db.prepare('SELECT 1 FROM memberships WHERE user_id = ? AND group_id = ?').get(userId, groupId)) {
+      fail(409, 'In dieser Gruppe bist du schon.');
+    }
+    if (db.prepare('SELECT count(*) n FROM memberships WHERE user_id = ?').get(userId).n >= MAX_GROUPS) {
+      fail(409, `Mehr als ${MAX_GROUPS} Gruppen gehen nicht.`);
+    }
+    db.prepare('INSERT INTO memberships (user_id, group_id) VALUES (?, ?)').run(userId, groupId);
     assignAdmins(db);
   };
   const checkNewPassword = (password) => {
@@ -112,14 +123,24 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
 
   function stateFor(id) {
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-    const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(user.group_id);
-    const members = db.prepare('SELECT id, name, joined FROM users WHERE group_id = ? ORDER BY id').all(group.id)
-      .map((m) => ({ ...m, entries: loadEntries(db, m.id) }));
+    // Nur Leute, mit denen man eine Gruppe teilt. Jede Person kommt einmal vor, auch bei mehreren gemeinsamen Gruppen.
+    const members = db.prepare(`SELECT id, name, joined FROM users WHERE id IN (
+        SELECT other.user_id FROM memberships mine JOIN memberships other USING (group_id) WHERE mine.user_id = ?
+      ) ORDER BY id`).all(user.id).map((m) => ({ ...m, entries: loadEntries(db, m.id) }));
+    const memberIds = db.prepare('SELECT user_id FROM memberships WHERE group_id = ? ORDER BY id').pluck();
+    const groups = db.prepare(`SELECT g.* FROM memberships m JOIN groups g ON g.id = m.group_id
+        WHERE m.user_id = ? ORDER BY m.id`).all(user.id)
+      .map((g) => ({
+        id: g.id, name: g.name, code: g.code, admin: g.admin_id, url: `${publicUrl}/join/${g.code}`,
+        members: memberIds.all(g.id),
+      }));
     return {
       ...challenge,
       today: clock.local().day,
       me: user.id,
-      group: { name: group.name, code: group.code, admin: group.admin_id, url: `${publicUrl}/join/${group.code}` },
+      version: VERSION,
+      groups,
+      group: groups[0], // für Apps, die beim Update noch mit der alten Oberfläche offen sind
       members,
       prefs: {
         remindAt: user.remind_at, lastCall: !!user.last_call, morningAfter: !!user.morning_after,
@@ -147,9 +168,9 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
         fail(409, `„${name}“ ist schon vergeben. Nimm zum Beispiel noch den ersten Buchstaben deines Nachnamens dazu.`);
       }
       const groupId = groupName ? createGroup(groupName) : joinable(req.body.code);
-      const userId = Number(db.prepare('INSERT INTO users (group_id, name, name_key, password, joined) VALUES (?, ?, ?, ?, ?)')
-        .run(groupId, name, nameKey(name), hash, clock.local().day).lastInsertRowid);
-      assignAdmins(db);
+      const userId = Number(db.prepare('INSERT INTO users (name, name_key, password, joined) VALUES (?, ?, ?, ?)')
+        .run(name, nameKey(name), hash, clock.local().day).lastInsertRowid);
+      addMember(userId, groupId);
       return userId;
     })();
     startSession(res, id);
@@ -224,24 +245,41 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
   });
 
   api.post('/members/:id/reset-link', (req, res) => {
-    const group = db.prepare('SELECT * FROM groups WHERE id = ?').get(req.user.group_id);
-    if (group.admin_id !== req.user.id) fail(403, 'Das kann nur der Admin der Gruppe.');
-    const member = db.prepare('SELECT id FROM users WHERE id = ? AND group_id = ?').get(req.params.id, group.id);
-    if (!member) fail(404, 'Diese Person ist nicht in deiner Gruppe.');
+    const member = db.prepare(`SELECT u.* FROM users u JOIN memberships m ON m.user_id = u.id
+      JOIN groups g ON g.id = m.group_id WHERE u.id = ? AND g.admin_id = ?`).get(req.params.id, req.user.id);
+    if (!member) fail(403, 'Das kann nur ein Admin der Gruppe.');
     if (member.id === req.user.id) fail(400, 'Für dich selbst geht das nicht.');
     const token = newToken();
     db.prepare('INSERT OR REPLACE INTO password_resets (user_id, token, expires) VALUES (?, ?, ?)')
       .run(member.id, hashToken(token), clock.ms() + RESET_HOURS * 3600e3);
     // Hinter dem # bleibt der Schlüssel im Browser und landet nicht in Server-Logs.
+    // Die Person soll mitbekommen, wenn jemand einen Zugang zu ihrem Konto erstellt.
+    notifier.send(member, {
+      title: 'Link für ein neues Passwort',
+      body: `${req.user.name} hat ihn für dich erstellt. Nicht darum gebeten? Dann frag nach.`, url: '/',
+    }).catch((err) => console.error('Hinweis zum Passwort-Link:', err));
     res.json({ url: `${publicUrl}/reset#${token}` });
   });
 
-  api.post('/group/join', limitIp, (req, res) => {
+  api.post('/groups', (req, res) => {
+    const name = text(req.body.name, 'Gruppenname', 2, 40);
+    db.transaction(() => addMember(req.user.id, createGroup(name)))();
+    res.status(201).json(stateFor(req.user.id));
+  });
+
+  api.post('/groups/join', limitIp, (req, res) => {
+    db.transaction(() => addMember(req.user.id, joinable(req.body.code)))();
+    res.json(stateFor(req.user.id));
+  });
+
+  api.delete('/groups/:id', (req, res) => {
     db.transaction(() => {
-      const group = findGroup(req.body.code);
-      if (group.id === req.user.group_id) fail(409, 'In dieser Gruppe bist du schon.');
-      db.prepare('UPDATE users SET group_id = ? WHERE id = ?').run(joinable(group.code), req.user.id);
-      // Links vom bisherigen Admin verlieren mit dem Austritt ihre Gültigkeit.
+      if (db.prepare('SELECT count(*) n FROM memberships WHERE user_id = ?').get(req.user.id).n < 2) {
+        fail(409, 'Das ist deine einzige Gruppe. Tritt erst einer anderen bei oder gründe eine.');
+      }
+      const { changes } = db.prepare('DELETE FROM memberships WHERE user_id = ? AND group_id = ?').run(req.user.id, req.params.id);
+      if (!changes) fail(404, 'In dieser Gruppe bist du nicht.');
+      // Offene Passwort-Links könnten vom Admin dieser Gruppe stammen.
       db.prepare('DELETE FROM password_resets WHERE user_id = ?').run(req.user.id);
       tidyGroups();
     })();
