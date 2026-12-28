@@ -340,7 +340,7 @@ export function createApp({ db, clock, challenge, publicUrl, notifier, telegram 
 
   app.get('/healthz', (req, res) => res.set('Cache-Control', 'no-store').send(VERSION));
   app.use(express.static(PUBLIC, { setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
-  app.get(['/join/:code', '/reset'], (req, res) => res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: PUBLIC }));
+  app.get(['/join/:code', '/reset', '/tag/:day', '/gruppe{/:id}', '/jahr{/:group}{/:person}', '/einstellungen'], (req, res) => res.set('Cache-Control', 'no-cache').sendFile('index.html', { root: PUBLIC }));
 
   app.use((err, req, res, next) => {
     if (res.headersSent) return next(err);

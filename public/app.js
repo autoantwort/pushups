@@ -1,4 +1,5 @@
 import { html, render, useEffect, useRef, useState } from '/vendor/preact-htm.js';
+import { parsePath, toPath } from '/routes.js';
 import { addDays, daysBetween, firstDay, stats } from '/stats.js';
 
 /* ---------- Helfer ---------- */
@@ -600,9 +601,8 @@ function withPending(state) {
 function App() {
   const [state, setServerState] = useState(undefined); // undefined: lädt, null: abgemeldet
   const [loadError, setLoadError] = useState('');
-  const [tab, setTabState] = useState('today');
-  const [day, setDay] = useState(null); // null: immer der heutige Tag
-  const [person, setPerson] = useState(null);
+  const [route, setRoute] = useState(() => parsePath(location.pathname)); // die Adresse bestimmt die Ansicht
+  const { tab } = route;
   const [saving, setSaving] = useState('');
   const [groupId, setGroupId] = useState(() => { try { return Number(localStorage.getItem('gruppe')); } catch { return 0; } });
   const [invite, setInvite] = useState(null);
@@ -614,12 +614,40 @@ function App() {
   signedIn.current = !!state;
 
   const setState = (next) => { version.current++; setServerState(next); setLoadError(''); };
-  const setTab = (next) => { setTabState(next); scrollTo(0, 0); };
 
-  const setGroup = (id) => {
+  const navigate = (path) => {
+    const next = parsePath(path);
+    if (path !== location.pathname) {
+      history.replaceState({ scroll: scrollY }, ''); // für den Rückweg merken
+      history.pushState(null, '', path);
+    }
+    setRoute(next);
+    if (next.tab !== tab) scrollTo(0, 0);
+  };
+  const rememberGroup = (id) => {
     setGroupId(id);
     try { localStorage.setItem('gruppe', id); } catch { /* dann eben nur bis zum Schließen */ }
   };
+
+  // Die tatsächlich gezeigte Ansicht. Weicht die Adresse ab (/gruppe ohne Nummer, unbekannte
+  // Person, ungültiger Tag, Einladungslink), wird sie ohne neuen Verlaufseintrag berichtigt.
+  const shown = useRef(null);
+  shown.current = null;
+  useEffect(() => {
+    if (!shown.current) return;
+    const { path, group } = shown.current;
+    if (path !== location.pathname) history.replaceState(history.state, '', path);
+    if (route.group && route.group === group && group !== groupId) rememberGroup(group);
+  });
+  useEffect(() => {
+    history.scrollRestoration = 'manual';
+    const onPop = (event) => {
+      setRoute(parsePath(location.pathname));
+      requestAnimationFrame(() => requestAnimationFrame(() => scrollTo(0, event.state?.scroll ?? 0)));
+    };
+    addEventListener('popstate', onPop);
+    return () => removeEventListener('popstate', onPop);
+  }, []);
 
   const refresh = async (returning) => {
     const v = version.current;
@@ -658,18 +686,10 @@ function App() {
   };
   save.retry = () => flush();
 
-  const openUrl = (url) => {
-    const target = new URL(url, location.origin).searchParams.get('tag');
-    setDay(/^\d{4}-\d\d-\d\d$/.test(target ?? '') ? target : null);
-    setTab('today');
-  };
-
   useEffect(() => {
-    openUrl(location.href);
     const code = location.pathname.match(/^\/join\/([^/]+)/)?.[1];
     refresh().then(async () => {
       if (!signedIn.current) return;
-      history.replaceState(null, '', '/');
       if (code) setInvite(await api('GET', `/invite/${code}`).catch(() => null));
       // Push-Adressen können sich ändern, darum beim Start abgleichen.
       const sub = await pushSubscription().catch(() => null);
@@ -681,7 +701,7 @@ function App() {
       else if (signedIn.current) refresh(event?.type === 'visibilitychange');
     };
     const onOnline = () => onVisible();
-    const onMessage = (e) => e.data?.open && openUrl(e.data.open);
+    const onMessage = (e) => e.data?.open && navigate(e.data.open);
     document.addEventListener('visibilitychange', onVisible);
     addEventListener('online', onOnline);
     navigator.serviceWorker?.addEventListener('message', onMessage);
@@ -704,29 +724,35 @@ function App() {
       : html`<div class="loader" role="status" aria-label="Lädt"></div>`}</div>`;
   }
   if (state === null) {
-    return html`<${Welcome} onState=${(next, otherGroup) => { history.replaceState(null, '', '/'); setState(next); setInvite(otherGroup); setDay(null); setTab('today'); }} />`;
+    return html`<${Welcome} onState=${(next, otherGroup) => { setState(next); setInvite(otherGroup); scrollTo(0, 0); }} />`;
   }
 
   const all = withPending(state);
-  const group = all.groups.find((g) => g.id === groupId) ?? all.groups[0];
+  const group = all.groups.find((g) => g.id === route.group) ?? all.groups.find((g) => g.id === groupId) ?? all.groups[0];
   // Die Ansichten arbeiten mit der gewählten Gruppe, `everyone` sind die Leute aus allen Gruppen.
   const view = { ...all, group, everyone: all.members, members: group.members.map((id) => all.members.find((m) => m.id === id)) };
   const me = view.members.find((m) => m.id === view.me);
   const latest = view.today < view.end ? view.today : view.end;
+  const person = group.members.includes(route.person) ? route.person : view.me;
+  const day = route.day && route.day >= view.start && route.day < latest ? route.day : null; // null: immer der heutige Tag
+  shown.current = { path: toPath({ tab, day, group: group.id, person }), group: group.id };
+
+  const openDay = (d) => navigate(toPath({ tab: 'today', day: d === latest ? null : d }));
+  const openGroup = (id) => navigate(toPath({ tab: 'group', group: id }));
+  const openYear = (id) => navigate(toPath({ tab: 'year', group: group.id, person: id }));
   const props = {
-    state: view, me, setState, setGroup, save, saving,
-    day: day && day >= view.start && day <= latest ? day : latest,
-    setDay: (d) => setDay(d === latest ? null : d),
-    openDay: (d) => { setDay(d); setTab('today'); },
-    person, setPerson, showYear: (id) => { setPerson(id); setTab('year'); },
-    openSettings: () => setTab('settings'),
-    openGroup: (id) => { setGroup(id); setTab('group'); },
+    state: view, me, setState, save, saving,
+    setGroup: (id) => (tab === 'group' ? openGroup(id) : rememberGroup(id)),
+    day: day ?? latest, setDay: openDay, openDay,
+    person, setPerson: openYear, showYear: openYear, openGroup,
+    openSettings: () => navigate('/einstellungen'),
     signOut: async (method, path) => {
       const sub = await pushSubscription().catch(() => null);
       if (sub) await disablePush().catch(() => {});
       await api(method, path);
       pending = {};
-      setPerson(null);
+      history.replaceState(null, '', '/');
+      setRoute(parsePath('/'));
       setState(null);
     },
   };
@@ -736,16 +762,16 @@ function App() {
     <header class="bar">
       <span class="brand">Liegestütze <b>${view.start.slice(0, 4)}</b></span>
       <nav class="tabs" aria-label="Bereiche">${TABS.map(([id, label, icon]) => html`
-        <button key=${id} aria-current=${tab === id ? 'page' : undefined} onClick=${() => { if (id === 'today') setDay(null); if (id === 'year') setPerson(null); setTab(id); }}>
+        <button key=${id} aria-current=${tab === id ? 'page' : undefined} onClick=${() => navigate(toPath({ tab: id, group: group.id, person: view.me }))}>
           <svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>${label}</button>`)}</nav>
-      <button class="me" aria-label="Einstellungen" aria-current=${tab === 'settings' ? 'page' : undefined} onClick=${() => setTab('settings')}>
+      <button class="me" aria-label="Einstellungen" aria-current=${tab === 'settings' ? 'page' : undefined} onClick=${props.openSettings}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.7" /><circle cx="8" cy="17" r="2.7" /></svg></button>
     </header>
     <main class=${`view view-${tab}`}>
       ${invite && !view.groups.some((g) => g.code === invite.code) && html`<section class="card"><h2>Bei „${invite.name}“ mitmachen?</h2>
         <p class="muted">Deine bisherigen Gruppen bleiben, und dein Haken zählt überall. Die neue Gruppe sieht auch deine bisherigen Einträge.</p>
         <${ErrorText}>${inviteAction.error}<//>
-        <div class="buttons"><button class="primary" disabled=${inviteAction.busy} onClick=${() => inviteAction.run(async () => { const next = await api('POST', '/groups/join', { code: invite.code }); setState(next); setGroup(next.groups.at(-1).id); setInvite(null); })}>Beitreten</button>
+        <div class="buttons"><button class="primary" disabled=${inviteAction.busy} onClick=${() => inviteAction.run(async () => { const next = await api('POST', '/groups/join', { code: invite.code }); setState(next); setInvite(null); props.setGroup(next.groups.at(-1).id); })}>Beitreten</button>
         <button class="link" onClick=${() => setInvite(null)}>Nein danke</button></div></section>`}
       <${View} ...${props} />
     </main>`;

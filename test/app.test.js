@@ -5,6 +5,7 @@ import { createApp } from '../server/app.js';
 import { createClock } from '../server/clock.js';
 import { openDb } from '../server/db.js';
 import { createNotifier, createScheduler, isValidSubscription } from '../server/notify.js';
+import { parsePath, toPath } from '../public/routes.js';
 import { addDays, stats } from '../public/stats.js';
 
 const challenge = { start: '2027-01-01', end: '2027-12-31' };
@@ -40,7 +41,7 @@ async function setup(t, time) {
       return { status: res.status, ...(await res.json()) };
     };
   };
-  return Object.assign(ctx, { db, client, tick: createScheduler({ db, clock, notifier, challenge }).tick });
+  return Object.assign(ctx, { origin: `http://localhost:${server.address().port}`, db, client, tick: createScheduler({ db, clock, notifier, challenge }).tick });
 }
 const mine = (state) => state.members.find((m) => m.id === state.me);
 
@@ -186,6 +187,20 @@ test('Erinnerungen: nur wenn offen, zur richtigen Zeit, nie doppelt', async (t) 
   ctx.pushError = Object.assign(new Error('weg'), { statusCode: 410 });
   await at('2027-07-02T17:00:00Z');
   assert.equal((await c('GET', '/state')).hasPush, false, 'abgelaufene Adresse wird entfernt');
+});
+
+test('Adressen: hin und zurück, vom Server ausgeliefert', async (t) => {
+  const ctx = await setup(t, '2027-01-03T10:00:00Z');
+  for (const path of ['/', '/tag/2027-01-05', '/gruppe/3', '/jahr/3/7', '/einstellungen']) {
+    assert.equal(toPath(parsePath(path)), path);
+  }
+  for (const path of ['/', '/tag/2027-01-05', '/gruppe', '/gruppe/3', '/jahr', '/jahr/3/7', '/einstellungen', '/join/X', '/reset']) {
+    const res = await fetch(ctx.origin + path);
+    assert.equal(res.status, 200, path);
+    assert.match(await res.text(), /<div id="app">/, path);
+  }
+  assert.deepEqual(parsePath('/tag/quatsch'), { tab: 'today', day: null });
+  assert.equal((await fetch(ctx.origin + '/gibtsnicht')).status, 404);
 });
 
 test('Push-Adressen: nur echte Push-Dienste', () => {

@@ -95,7 +95,7 @@ export function dueReminders(user, entries, { start, end, day, time }) {
   if (user.morning_after && at(MORNING) && s.missed.includes(yesterday) && yesterday <= end) {
     due.push({ kind: 'morgen', day: yesterday, message: {
       title: 'Gestern ist noch offen',
-      body: 'Gemacht und nur vergessen einzutragen? Dann trag es nach.', url: `/?tag=${yesterday}`,
+      body: 'Gemacht und nur vergessen einzutragen? Dann trag es nach.', url: `/tag/${yesterday}`,
     } });
   }
   return due;
