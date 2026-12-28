@@ -152,6 +152,11 @@ button.circle:active { transform: scale(.95); }
 .tick { width: 26px; height: 26px; border-radius: 50%; background: var(--green); color: var(--on-green); display: grid; place-items: center; }
 .tick svg { width: 17px; stroke-width: 3; }
 
+.people .my-group { flex-wrap: wrap; gap: 0 10px; padding: 6px 0; }
+.my-group .name { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; text-align: left; }
+.my-group svg { flex: none; width: 20px; color: var(--muted); }
+.my-group .link { font-size: 15px; }
+.my-group .name + .link { margin-right: auto; }
 .member-reset { flex-wrap: wrap; padding: 8px 0; }
 .member-reset .url { flex-basis: 100%; }
 

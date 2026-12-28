@@ -445,7 +445,17 @@ const Switch = ({ label, hint, checked, disabled, onChange }) => html`<label cla
   <span>${label}${hint && html`<small>${hint}</small>`}</span>
   <input type="checkbox" role="switch" checked=${checked} disabled=${disabled} onChange=${(e) => { const on = e.target.checked; e.target.checked = checked; onChange(on); }} /></label>`;
 
-function MyGroups({ state, setState, setGroup }) {
+function CopyLink({ url, label, name }) {
+  const [result, setResult] = useState('');
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(url); setResult('Kopiert'); } catch { setResult('Kopieren ging nicht'); }
+    setTimeout(() => setResult(''), 2500);
+  };
+  return html`<button class="link" aria-label=${result ? undefined : `${label} für ${name}`} onClick=${copy}>
+    <span role="status">${result || label}</span></button>`;
+}
+
+function MyGroups({ state, setState, setGroup, openGroup }) {
   const [creating, setCreating] = useState(false);
   const [leaving, setLeaving] = useState(null);
   const { busy, error, run } = useAction();
@@ -464,8 +474,10 @@ function MyGroups({ state, setState, setGroup }) {
   const leave = (id) => run(async () => { setState(await api('DELETE', `/groups/${id}`)); setLeaving(null); });
   return html`<section class="card"><h2>Deine Gruppen</h2>
     <p class="muted">Dein Haken zählt in allen Gruppen. Die Leute sehen nur die Gruppe, in der sie selbst sind.</p>
-    <ul class="people">${state.groups.map((g) => html`<li key=${g.id}>
-      <span class="name">${g.name}<small>${plural(g.members.length, 'Person', 'Personen')}</small></span>
+    <ul class="people">${state.groups.map((g) => html`<li key=${g.id} class="my-group">
+      <button class="name" onClick=${() => openGroup(g.id)}><span>${g.name}<small>${plural(g.members.length, 'Person', 'Personen')}</small></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></button>
+      <${CopyLink} url=${g.url} label="Einladungslink kopieren" name=${g.name} />
       ${state.groups.length > 1 && (leaving === g.id
         ? html`<button class="danger" disabled=${busy} onClick=${() => leave(g.id)}>Wirklich verlassen</button>
             <button class="link" onClick=${() => setLeaving(null)}>Nein</button>`
@@ -502,7 +514,7 @@ function MemberPasswords({ state }) {
     <${ErrorText}>${error}<//></section>`;
 }
 
-function Settings({ state, setState, setGroup, me, signOut }) {
+function Settings({ state, setState, setGroup, openGroup, me, signOut }) {
   const [thisDevice, setThisDevice] = useState(false);
   const [telegramUrl, setTelegramUrl] = useState('');
   const [tested, setTested] = useState(false);
@@ -546,7 +558,7 @@ function Settings({ state, setState, setGroup, me, signOut }) {
         <button class="secondary" disabled=${prefs.busy} onClick=${() => prefs.run(async () => { setTested(false); await api('POST', '/notify/test'); setTested(true); })}>Testnachricht schicken</button>
         ${tested && html`<p class="muted" role="status">Verschickt. Sie sollte in ein paar Sekunden da sein.</p>`}`}
     </section>
-    <${MyGroups} state=${state} setState=${setState} setGroup=${setGroup} />
+    <${MyGroups} state=${state} setState=${setState} setGroup=${setGroup} openGroup=${openGroup} />
     <${MemberPasswords} state=${state} />
     <section class="card"><h2>Konto</h2>
       <div class="buttons">
@@ -708,6 +720,7 @@ function App() {
     openDay: (d) => { setDay(d); setTab('today'); },
     person, setPerson, showYear: (id) => { setPerson(id); setTab('year'); },
     openSettings: () => setTab('settings'),
+    openGroup: (id) => { setGroup(id); setTab('group'); },
     signOut: async (method, path) => {
       const sub = await pushSubscription().catch(() => null);
       if (sub) await disablePush().catch(() => {});
